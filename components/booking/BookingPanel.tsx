@@ -15,8 +15,10 @@ export default function BookingPanel({
   showId,
   seats,
   onPick,
+  defaultPhone,
 }: {
   showId: string;
+  defaultPhone?: string;
   seats: Seat[];
   onPick: (ids: string[]) => void;
 }) {
@@ -104,7 +106,7 @@ export default function BookingPanel({
           </label>
           <label className="block text-sm">
             Phone
-            <input name="phone" required inputMode="tel" autoComplete="tel" className="mt-1 w-full rounded border border-slate-300 px-3 py-2" />
+            <input name="phone" required defaultValue={defaultPhone} inputMode="tel" autoComplete="tel" className="mt-1 w-full rounded border border-slate-300 px-3 py-2" />
           </label>
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
           <button disabled={busy} className="w-full rounded-full bg-teal-700 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60">

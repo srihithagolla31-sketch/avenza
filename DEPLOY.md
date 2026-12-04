@@ -66,3 +66,15 @@ rehearsals, set it, rehearse, then remove it and redeploy before the real demo.
 Neon's free tier pauses an idle database. The first request after a pause
 takes a few seconds. **Open the link once, about two minutes before you
 present.**
+
+## Mobile OTP login (optional)
+
+`/login` signs people in with their mobile number and a 6-digit code; "My tickets" then lists every booking on that number, on any device. Add in Vercel → Environment Variables:
+
+| Variable | Value |
+| --- | --- |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | From the Twilio Console |
+| `TWILIO_VERIFY_SID` | Twilio Console → Verify → Services → create one (starts `VA…`). Recommended. |
+| `SESSION_SECRET` | 32+ random characters (falls back to `ADMIN_KEY`) |
+
+Without a Verify service, the code is sent with the SMS settings (`TWILIO_FROM`). With no Twilio at all, `OTP_DEMO_MODE=true` shows the code on screen for demos. Leave it off for real customers: anyone could then log in as any number.

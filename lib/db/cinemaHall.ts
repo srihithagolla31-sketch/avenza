@@ -7,23 +7,30 @@
  * Safe to call concurrently: both inserts are ON CONFLICT DO NOTHING.
  */
 import type postgres from 'postgres';
-import { upcomingSlots } from './upcomingShows';
+import { showRows } from './upcomingShows';
 
 export const CINEMA_HALL = 'Screen 3';
-export const CINEMA_TITLE = 'Night Signal';
+/** Halls with the 3D-modelled layout. Each gets its own programme. */
+export const CINEMA_HALLS = ['Screen 2', 'Screen 3'];
 const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 const PER_ROW = 14;
 const AISLE_AFTER_POSITIONS = [2, 10]; // 0-based → after seats 3 and 11
-const BASE_PRICE = 25000; // paise; recliners ×1.8 on the server
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
-export async function ensureCinemaHall(sql: Sql): Promise<string> {
-  let [hall] = await sql<{ id: string }[]>`SELECT id FROM halls WHERE name = ${CINEMA_HALL}`;
+/** Ensures every 3D hall exists and is scheduled; returns their ids. */
+export async function ensureCinemaHalls(sql: Sql): Promise<string[]> {
+  const ids: string[] = [];
+  for (const name of CINEMA_HALLS) ids.push(await ensureCinemaHall(sql, name));
+  return ids;
+}
+
+export async function ensureCinemaHall(sql: Sql, name = CINEMA_HALL): Promise<string> {
+  let [hall] = await sql<{ id: string }[]>`SELECT id FROM halls WHERE name = ${name}`;
   if (!hall) {
     [hall] = await sql<{ id: string }[]>`
       INSERT INTO halls (name, screen_label, row_count, seats_per_row)
-      VALUES (${CINEMA_HALL}, 'SCREEN', ${ROWS.length}, ${PER_ROW})
+      VALUES (${name}, 'SCREEN', ${ROWS.length}, ${PER_ROW})
       RETURNING id`;
     const seats = ROWS.flatMap((row, r) =>
       Array.from({ length: PER_ROW }, (_, p) => ({
@@ -41,33 +48,26 @@ export async function ensureCinemaHall(sql: Sql): Promise<string> {
     await sql`INSERT INTO seats ${sql(seats)}`;
   }
 
-  const shows = upcomingSlots().map((slot) => ({
-    hall_id: hall.id,
-    title: CINEMA_TITLE,
-    starts_at: slot,
-    base_price_paise: BASE_PRICE,
-    is_active: true,
-  }));
+  const shows = showRows(hall.id, name);
   await sql`INSERT INTO shows ${sql(shows)} ON CONFLICT (hall_id, starts_at) DO NOTHING`;
   return hall.id;
 }
 
-/** The next bookable cinema show. */
-export async function nextCinemaShow(sql: Sql) {
-  const hallId = await ensureCinemaHall(sql);
-  const [show] = await sql<{ id: string; starts_at: Date }[]>`
-    SELECT id, starts_at FROM shows
-    WHERE hall_id = ${hallId} AND is_active AND starts_at > now()
-    ORDER BY starts_at LIMIT 1`;
-  return show ? { id: show.id, startsAt: show.starts_at.toISOString() } : null;
+/** A bookable show in a 3D hall, or null. */
+export async function cinemaShow(sql: Sql, id: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const [row] = await sql<{ id: string; starts_at: Date; title: string; hall: string }[]>`
+    SELECT s.id, s.starts_at, s.title, h.name AS hall FROM shows s JOIN halls h ON h.id = s.hall_id
+    WHERE s.id = ${id} AND s.is_active AND s.starts_at > now() AND h.name IN ${sql(CINEMA_HALLS)}`;
+  return row ? { id: row.id, title: row.title, hall: row.hall, startsAt: row.starts_at.toISOString() } : null;
 }
 
-/** All bookable cinema shows, soonest first. */
+/** All bookable 3D-hall shows, soonest first. */
 export async function cinemaShows(sql: Sql) {
-  const hallId = await ensureCinemaHall(sql);
-  const rows = await sql<{ id: string; starts_at: Date; title: string }[]>`
-    SELECT id, starts_at, title FROM shows
-    WHERE hall_id = ${hallId} AND is_active AND starts_at > now()
-    ORDER BY starts_at LIMIT 8`;
-  return rows.map((r) => ({ id: r.id, title: r.title, startsAt: r.starts_at.toISOString() }));
+  await ensureCinemaHalls(sql);
+  const rows = await sql<{ id: string; starts_at: Date; title: string; hall: string }[]>`
+    SELECT s.id, s.starts_at, s.title, h.name AS hall FROM shows s JOIN halls h ON h.id = s.hall_id
+    WHERE h.name IN ${sql(CINEMA_HALLS)} AND s.is_active AND s.starts_at > now()
+    ORDER BY s.starts_at, h.name`;
+  return rows.map((r) => ({ id: r.id, title: r.title, hall: r.hall, startsAt: r.starts_at.toISOString() }));
 }

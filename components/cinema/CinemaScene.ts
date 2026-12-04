@@ -6,7 +6,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SeatRow } from '@/types';
-import { MOVIE } from './cinemaLayout';
 
 const RED = new THREE.Color('#c41e2f');
 const TAKEN = new THREE.Color('#3b1015');
@@ -30,11 +29,14 @@ export class CinemaScene {
   private screenTex: THREE.CanvasTexture;
   private screenLight = new THREE.PointLight('#8fb7ff', 40, 40, 1.4);
   private frame = 0;
+  /** Only render while the 3D view is on screen: an invisible scene was costing a full GPU frame 60 times a second. */
+  private active = false;
+  private dirty = true;
   private flight: { from: THREE.Vector3; fromT: THREE.Vector3; to: THREE.Vector3; toT: THREE.Vector3; start: number; dur: number } | null = null;
 
-  constructor(private container: HTMLElement, rows: SeatRow[]) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  constructor(private container: HTMLElement, rows: SeatRow[], private movie: { title: string; poster: string }) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(this.renderer.domElement);
@@ -47,6 +49,13 @@ export class CinemaScene {
     this.screenCtx = c.getContext('2d')!;
     this.screenTex = new THREE.CanvasTexture(c);
     this.screenTex.colorSpace = THREE.SRGBColorSpace;
+    this.drawScreen(null);
+    const img = new Image();
+    img.onload = () => {
+      this.drawScreen(img);
+      this.dirty = true;
+    };
+    img.src = movie.poster;
 
     this.buildRoom();
     this.buildSeats(rows);
@@ -143,6 +152,7 @@ export class CinemaScene {
       }
     }
     this.seats.instanceColor!.needsUpdate = true;
+    this.dirty = true;
   }
 
   private overviewPose() {
@@ -180,43 +190,37 @@ export class CinemaScene {
     this.fly(this.overviewPose(), 1600);
   }
 
-  /** The "film": an animated sky with drifting light, drawn every frame. */
-  private drawScreen(t: number) {
+  /** The screen shows the film's poster, drawn once (cover-fit), not redrawn every frame. */
+  private drawScreen(img: HTMLImageElement | null) {
     const ctx = this.screenCtx;
     const { width: w, height: h } = ctx.canvas;
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    const hue = 205 + Math.sin(t / 4000) * 25;
-    g.addColorStop(0, `hsl(${hue}, 55%, 22%)`);
-    g.addColorStop(0.6, `hsl(${hue + 25}, 60%, 40%)`);
-    g.addColorStop(1, `hsl(${hue + 150}, 55%, 38%)`);
-    ctx.fillStyle = g;
+    ctx.fillStyle = '#0b1020';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 4; i++) {
-      const x = ((t / (40 + i * 25) + i * 300) % (w + 400)) - 200;
-      const r = ctx.createRadialGradient(x, h * (0.3 + i * 0.12), 0, x, h * (0.3 + i * 0.12), 160 + i * 40);
-      r.addColorStop(0, 'rgba(255,236,210,0.55)');
-      r.addColorStop(1, 'rgba(255,236,210,0)');
-      ctx.fillStyle = r;
-      ctx.fillRect(0, 0, w, h);
+    if (img) {
+      const k = Math.max(w / img.width, h / img.height);
+      const dw = img.width * k;
+      const dh = img.height * k;
+      ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = '700 28px "Helvetica Neue", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(this.movie.title.toUpperCase(), w / 2, h / 2);
     }
-    ctx.fillStyle = 'rgba(10,10,16,0.9)';
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let x = 0; x <= w; x += 32) ctx.lineTo(x, h * 0.78 - Math.sin(x / 90 + 1.3) * 26 - Math.sin(x / 31) * 8);
-    ctx.lineTo(w, h);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = '700 22px "Helvetica Neue", Arial, sans-serif';
-    ctx.letterSpacing = '8px';
-    ctx.fillText(MOVIE.title.toUpperCase(), 40, h - 30);
     this.screenTex.needsUpdate = true;
-    this.screenLight.color.setHSL((hue + 25) / 360, 0.5, 0.6);
+  }
+
+  /** Start or stop rendering. The DOM fades the canvas; this stops the GPU work behind it. */
+  setActive(on: boolean) {
+    this.active = on;
+    this.dirty = true;
   }
 
   private resize = () => {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     this.renderer.setSize(w, h);
+    this.dirty = true;
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 68 : 50;
     this.camera.updateProjectionMatrix();
@@ -224,7 +228,9 @@ export class CinemaScene {
 
   private loop = () => {
     this.frame = requestAnimationFrame(this.loop);
+    if (!this.active && !this.flight) return;
     const now = performance.now();
+    const moving = this.flight !== null;
     if (this.flight) {
       const t = Math.min(1, (now - this.flight.start) / this.flight.dur);
       const k = ease(t);
@@ -233,8 +239,9 @@ export class CinemaScene {
       this.target.lerpVectors(this.flight.fromT, this.flight.toT, k);
       if (t >= 1) this.flight = null;
     }
+    if (!moving && !this.dirty) return; // nothing changed: skip the frame
+    this.dirty = false;
     this.camera.lookAt(this.target);
-    if (this.frame % 2 === 0) this.drawScreen(now);
     this.renderer.render(this.scene, this.camera);
   };
 

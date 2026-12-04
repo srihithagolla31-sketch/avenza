@@ -9,7 +9,7 @@ import { sql } from '@/lib/db/client';
 import { getAvailability, listShows } from '../availability';
 import { clearBookings, firstShowId, secondShowId, seatIds } from '../../../test/helpers';
 import { AppError } from '@/lib/validation/errors';
-import { ensureUpcomingShows, upcomingSlots, UPCOMING_SHOWS } from '@/lib/db/upcomingShows';
+import { ensureUpcomingShows, programmeFor, scheduleSlots, upcomingSlots } from '@/lib/db/upcomingShows';
 
 async function bookDirectly(showId: string, labels: string[], status: 'active' | 'cancelled' = 'active') {
   const ids = await seatIds(labels);
@@ -133,9 +133,9 @@ describe('getAvailability', () => {
 });
 
 describe('listShows', () => {
-  it('lists 4 shows soonest first, with a live seats-remaining count', async () => {
+  it('lists the schedule soonest first, with a live seats-remaining count', async () => {
     const before = await listShows();
-    expect(before).toHaveLength(4);
+    expect(before).toHaveLength(scheduleSlots().length);
     const times = before.map((s) => Date.parse(s.startsAt));
     expect([...times].sort((x, y) => x - y)).toEqual(times);
     expect(before[0].seatsRemaining).toBe(197);
@@ -161,10 +161,23 @@ describe('rolling shows (keeps a deployed demo bookable forever)', () => {
     expect(slots.map((d) => d.getUTCHours())).toEqual([18, 21, 0, 3]);
   });
 
+  it('schedules five days of shows at Bangalore-friendly times', () => {
+    const slots = scheduleSlots(Date.parse('2026-12-03T00:00:00Z'));
+    expect(slots).toHaveLength(25);
+    const ist = slots.map((d) => d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }));
+    expect(new Set(ist).size).toBe(5);
+  });
+
+  it('three screens show three different films in the same slot', () => {
+    const slot = new Date('2026-12-03T15:00:00Z');
+    const titles = ['Hall 1', 'Screen 2', 'Screen 3'].map((h) => programmeFor(slot, h).title);
+    expect(new Set(titles).size).toBe(3);
+  });
+
   it('20 concurrent top-ups create each show exactly once', async () => {
     await Promise.all(Array.from({ length: 20 }, () => ensureUpcomingShows(sql)));
     const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM shows WHERE starts_at > now()`;
-    expect(n).toBe(UPCOMING_SHOWS);
+    expect(n).toBe(scheduleSlots().length);
   });
 
   it('past shows are hidden from the list, and the top-up replaces them', async () => {

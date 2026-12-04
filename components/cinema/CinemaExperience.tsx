@@ -9,16 +9,20 @@
  * Backed by the real engine: live availability (polled), server-side pricing,
  * transactional booking with idempotency, and a real scannable QR code.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Seat, SeatRow } from '@/types';
 import { nextPosition, type GridPosition, type NavKey } from '@/components/seat-map/navigation';
-import { MOVIE, rupees } from './cinemaLayout';
+import { MOVIE as BASE_MOVIE, rupees } from './cinemaLayout';
+import { movieFor, screenName } from '@/lib/movies';
 import QRCode from 'qrcode';
 import { rememberBooking } from '@/components/tickets/DeviceBookings';
 import type { CinemaScene } from './CinemaScene';
 
 type Stage = 'map' | 'view' | 'ticket';
 const MAX_SEATS = 8;
+type MovieInfo = typeof BASE_MOVIE & { poster: string };
+const MovieCtx = createContext<MovieInfo>({ ...BASE_MOVIE, poster: '' });
+const useMovie = () => useContext(MovieCtx);
 const NAV = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 
 /** API seats use UUIDs; the 3D scene and the map use labels like "A5". */
@@ -48,7 +52,11 @@ function tabSession(): string {
   }
 }
 
-export default function CinemaExperience({ showId, startsAt }: { showId: string; startsAt: string }) {
+export default function CinemaExperience({ showId, startsAt, title, hall, defaultPhone }: { showId: string; startsAt: string; title: string; hall: string; defaultPhone?: string }) {
+  const MOVIE = useMemo<MovieInfo>(() => {
+    const m = movieFor(title);
+    return { ...BASE_MOVIE, title: m.title, rating: m.certificate, runtime: m.runtime, screen: screenName(hall), poster: m.poster };
+  }, [title, hall]);
   const showtime = useMemo(
     () =>
       new Date(startsAt).toLocaleString('en-IN', {
@@ -79,6 +87,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
 
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<CinemaScene | null>(null);
+  const lastRaw = useRef('');
 
   const seatsById = useMemo(() => new Map(rows.flatMap((r) => r.seats).map((s) => [s.id, s])), [rows]);
   const chosen = selected.map((id) => seatsById.get(id)!).filter(Boolean);
@@ -90,6 +99,9 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
       const res = await fetch(`/api/shows/${showId}/seats`, { cache: 'no-store', headers: headers() });
       if (!res.ok) throw new Error();
       const data = (await res.json()) as { rows: SeatRow[] };
+      const raw = JSON.stringify(data.rows);
+      if (raw === lastRaw.current) return setLoadError(''); // nothing changed: no re-render
+      lastRaw.current = raw;
       const mapped = toLabelRows(data.rows);
       uuidByLabel.current = mapped.uuid;
       setRows(mapped.rows);
@@ -115,7 +127,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
       .then(({ CinemaScene }) => {
         if (cancelled || !mount.current) return;
         try {
-          scene.current = new CinemaScene(mount.current, rows);
+          scene.current = new CinemaScene(mount.current, rows, MOVIE);
         } catch {
           setWebgl(false);
         }
@@ -178,6 +190,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
     setViewing(id);
     setStage('view');
     setBookError('');
+    scene.current?.setActive(true);
     scene.current?.flyToSeat(id);
     setAnnouncement(`View from seat ${id}.`);
   };
@@ -185,6 +198,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
   const backToMap = () => {
     release();
     setStage('map');
+    scene.current?.setActive(false);
     scene.current?.toOverview();
   };
 
@@ -238,7 +252,8 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
     if (holdUntil !== null && stage === 'view' && now >= holdUntil) {
       setHoldUntil(null);
       setStage('map');
-      scene.current?.toOverview();
+      scene.current?.setActive(false);
+    scene.current?.toOverview();
       setFlash('Your 5-minute hold expired. The seats were released — pick again.');
       load();
     }
@@ -250,6 +265,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
     setSelected([]);
     setViewing(null);
     setStage('map');
+    scene.current?.setActive(false);
     scene.current?.toOverview();
   };
 
@@ -262,6 +278,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
   });
 
   return (
+    <MovieCtx.Provider value={MOVIE}>
     <div className="fixed inset-0 overflow-hidden bg-[#05060a] text-slate-100">
       <div
         ref={mount}
@@ -271,7 +288,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
 
       <header className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-4 py-3 sm:px-6">
         <p className="text-sm font-semibold tracking-tight">
-          Avenza <span className="text-teal-300">Cinemas</span>
+          Avenza <span className="text-teal-300">Cinemas</span> <span className="font-normal text-slate-400">· Bangalore</span>
         </p>
         <p className="text-right text-xs text-slate-400">
           {MOVIE.title} · {showtime}
@@ -287,6 +304,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
 
       {stage === 'view' && viewing && (
         <ViewPanel
+          defaultPhone={defaultPhone}
           chosen={chosen}
           viewing={viewing}
           total={total}
@@ -307,6 +325,7 @@ export default function CinemaExperience({ showId, startsAt }: { showId: string;
         {announcement}
       </p>
     </div>
+    </MovieCtx.Provider>
   );
 }
 
@@ -329,6 +348,7 @@ function SeatMapPanel({
   onView: (id: string) => void;
   flash: string;
 }) {
+  const MOVIE = useMovie();
   const [pos, setPos] = useState<GridPosition>({ row: 0, col: 0 });
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const scroller = useRef<HTMLDivElement>(null);
@@ -349,7 +369,7 @@ function SeatMapPanel({
   };
 
   return (
-    <main className="absolute inset-0 flex flex-col items-center overflow-y-auto px-3 pb-36 pt-28 sm:pt-28">
+    <main className="animate-panel-in absolute inset-0 flex flex-col items-center overflow-y-auto px-3 pb-36 pt-36">
       <h1 className="text-lg font-semibold">Choose your seats</h1>
       {flash && (
         <p role="alert" className="mt-2 rounded-lg bg-rose-500/15 px-3 py-1.5 text-xs text-rose-200">
@@ -465,6 +485,7 @@ function ViewPanel({
   showtime,
   secondsLeft,
   webgl,
+  defaultPhone,
 }: {
   chosen: Seat[];
   viewing: string;
@@ -477,7 +498,9 @@ function ViewPanel({
   error: string;
   showtime: string;
   webgl: boolean;
+  defaultPhone?: string;
 }) {
+  const MOVIE = useMovie();
   return (
     <>
       <button
@@ -494,7 +517,7 @@ function ViewPanel({
       )}
       <aside
         aria-label="Booking details"
-        className="absolute inset-x-3 bottom-3 rounded-2xl border border-white/10 bg-[#0b0e16]/90 p-4 shadow-2xl backdrop-blur sm:inset-x-auto sm:bottom-auto sm:right-6 sm:top-1/2 sm:w-72 sm:-translate-y-1/2 sm:p-5"
+        className="animate-slide-in absolute inset-x-3 bottom-3 rounded-2xl border border-white/10 bg-[#0b0e16]/90 p-4 shadow-2xl backdrop-blur sm:inset-x-auto sm:bottom-auto sm:right-6 sm:top-1/2 sm:w-72 sm:-translate-y-1/2 sm:p-5"
       >
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-teal-300">Now viewing</p>
         {secondsLeft !== null && (
@@ -544,7 +567,7 @@ function ViewPanel({
           </label>
           <label className="block text-xs text-slate-400">
             Phone
-            <input name="phone" required inputMode="tel" autoComplete="tel" placeholder="98765 43210" className="mt-1 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-sm text-slate-100" />
+            <input name="phone" required defaultValue={defaultPhone} inputMode="tel" autoComplete="tel" placeholder="98765 43210" className="mt-1 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-sm text-slate-100" />
           </label>
           {error && (
             <p role="alert" className="text-xs text-rose-300">
@@ -567,8 +590,9 @@ function ViewPanel({
 /* ------------------------------------------------------------------ ticket */
 
 function Ticket({ code, seats, total, showtime, onDone }: { code: string; seats: string[]; total: number; showtime: string; onDone: () => void }) {
+  const MOVIE = useMovie();
   return (
-    <main className="absolute inset-0 flex items-center justify-center overflow-y-auto p-4">
+    <main className="animate-panel-in absolute inset-0 flex items-center justify-center overflow-y-auto p-4">
       <div className="w-full max-w-sm">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-teal-400/15 text-2xl text-teal-300" aria-hidden="true">
           ✓

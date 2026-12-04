@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { screenName } from '@/lib/movies';
 import { sql } from '@/lib/db/client';
 import { formatPaise } from '@/lib/utils/money';
 import { adminConfigured, isAdmin } from '@/lib/admin/auth';
@@ -129,12 +130,12 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
               {shows.map((s) => (
                 <tr key={s.id} className="border-t border-slate-100">
                   <td className="py-2 font-medium">{s.title}</td>
-                  <td>{s.hall}</td>
+                  <td>{screenName(s.hall)}</td>
                   <td>{ist(s.starts_at)}</td>
                   <td>{s.sold}/{s.capacity}</td>
                   <td>{formatPaise(s.revenue)}</td>
                   <td className="space-x-3 text-right">
-                    <Link href={s.hall === 'Screen 3' ? '/movies' : `/show/${s.id}`} className="underline">Open</Link>
+                    <Link href={s.hall === 'Screen 2' || s.hall === 'Screen 3' ? `/movies?show=${s.id}` : `/show/${s.id}`} className="underline">Open</Link>
                     <form action={toggleShow} className="inline">
                       <input type="hidden" name="showId" value={s.id} />
                       <button className="underline">{s.is_active ? 'Hide' : 'Publish'}</button>

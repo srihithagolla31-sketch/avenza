@@ -2,9 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import DeviceBookings from '@/components/tickets/DeviceBookings';
-import { bookingHistory, type HistoryItem } from '@/lib/services/historyService';
+import { bookingHistory, bookingsForPhone, type HistoryItem } from '@/lib/services/historyService';
 import { formatPaise } from '@/lib/utils/money';
 import { AppError } from '@/lib/validation/errors';
+import { currentUser, prettyPhone } from '@/lib/auth/otp';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'My tickets — Avenza' };
@@ -20,9 +21,12 @@ export default async function MyTickets({
   const { code, phone, proof } = await searchParams;
   if (code?.trim()) redirect(`/ticket/${encodeURIComponent(code.trim().toUpperCase())}`);
 
+  const user = await currentUser();
   let history: HistoryItem[] | null = null;
   let error = '';
-  if (phone && proof) {
+  if (user) {
+    history = await bookingsForPhone(user);
+  } else if (phone && proof) {
     try {
       history = await bookingHistory(phone, proof);
     } catch (e) {
@@ -33,6 +37,13 @@ export default async function MyTickets({
   return (
     <div className="mx-auto max-w-lg">
       <h1 className="text-xl font-semibold">My tickets</h1>
+      {user ? (
+        <p className="mt-1 text-sm text-slate-600">Logged in as <b>{prettyPhone(user)}</b>. Every booking on this number is below.</p>
+      ) : (
+        <p className="mt-2 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">
+          <Link href="/login?next=/tickets" className="font-semibold underline">Log in with your mobile</Link> to see all your bookings on any device.
+        </p>
+      )}
 
       <form className="mt-4 space-y-3" action="/tickets">
         <h2 className="text-base font-semibold">Open one ticket</h2>
@@ -45,6 +56,7 @@ export default async function MyTickets({
 
       <DeviceBookings />
 
+      {!user && (
       <form className="mt-10 space-y-3 border-t border-slate-200 pt-6" action="/tickets">
         <h2 className="text-base font-semibold">All bookings on my phone number</h2>
         <p className="text-sm text-slate-600">Enter your phone number and any one booking code you received, to prove it’s you.</p>
@@ -59,6 +71,7 @@ export default async function MyTickets({
         <button className="rounded-full bg-slate-900 px-5 py-2 text-sm font-semibold text-white">Show my bookings</button>
         {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       </form>
+      )}
 
       {history && (
         <section className="mt-6" aria-label="Booking history">

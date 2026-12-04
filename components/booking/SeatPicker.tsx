@@ -18,15 +18,15 @@ import { AnnouncerProvider, useAnnounce } from '@/components/ui/Announcer';
 import { MAX_SEATS_PER_BOOKING } from '@/lib/allocation/findAdjacentGroups';
 import { rupeesInWords } from '@/components/seat-map/seatLabel';
 
-export default function SeatPicker({ availability }: { availability: Availability }) {
+export default function SeatPicker({ availability, defaultPhone }: { availability: Availability; defaultPhone?: string }) {
   return (
     <AnnouncerProvider>
-      <Picker availability={availability} />
+      <Picker availability={availability} defaultPhone={defaultPhone} />
     </AnnouncerProvider>
   );
 }
 
-function Picker({ availability }: { availability: Availability }) {
+function Picker({ availability, defaultPhone }: { availability: Availability; defaultPhone?: string }) {
   const announce = useAnnounce();
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -132,6 +132,7 @@ function Picker({ availability }: { availability: Availability }) {
         <SelectionSummary seats={selectedSeats} onRemove={onToggle} onClear={onClear} />
         <BookingPanel
           showId={availability.show.id}
+          defaultPhone={defaultPhone}
           seats={selectedSeats}
           onPick={(ids) => {
             const next = new Set(ids);

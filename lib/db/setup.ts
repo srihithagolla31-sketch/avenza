@@ -13,7 +13,8 @@ import { resolve } from 'node:path';
 import postgres from 'postgres';
 import { seedDatabase } from './seedData';
 import { ensureUpcomingShows } from './upcomingShows';
-import { ensureCinemaHall } from './cinemaHall';
+import { ensureOtpTable } from './otpTable';
+import { ensureCinemaHalls } from './cinemaHall';
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -40,8 +41,9 @@ async function main() {
     // Additive upgrades for databases created before these columns existed.
     await sql`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS checked_in_at timestamptz`;
     await sql`CREATE INDEX IF NOT EXISTS bookings_phone_idx ON bookings (customer_phone)`;
-    await ensureCinemaHall(sql);
-    console.log('Cinema hall (Screen 3) ready.');
+    await ensureCinemaHalls(sql);
+    await ensureOtpTable(sql);
+    console.log('3D halls (Screens 2 and 3) ready.');
   } finally {
     await sql.end();
   }

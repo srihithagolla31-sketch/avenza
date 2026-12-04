@@ -36,3 +36,18 @@ export async function bookingHistory(rawPhone: string, rawCode: string): Promise
     code: r.code, title: r.title, startsAt: r.starts_at.toISOString(), seats: r.seats, totalPaise: r.total_paise, status: r.status,
   }));
 }
+
+/** Every booking on a signed-in phone number. The OTP login is the proof, so no booking code is needed. */
+export async function bookingsForPhone(e164: string): Promise<HistoryItem[]> {
+  const last10 = e164.replace(/\D/g, '').slice(-10);
+  const rows = await sql<{ code: string; title: string; starts_at: Date; seats: string; total_paise: number; status: string }[]>`
+    SELECT b.code, s.title, s.starts_at, b.total_paise, b.status,
+      (SELECT string_agg(st.row_label || st.seat_number, ', ' ORDER BY st.row_index, st.position_index)
+         FROM booking_seats bs JOIN seats st ON st.id = bs.seat_id WHERE bs.booking_id = b.id) AS seats
+    FROM bookings b JOIN shows s ON s.id = b.show_id
+    WHERE right(regexp_replace(b.customer_phone, ${'[^0-9]'}, '', 'g'), 10) = ${last10}
+    ORDER BY s.starts_at DESC LIMIT 50`;
+  return rows.map((r) => ({
+    code: r.code, title: r.title, startsAt: r.starts_at.toISOString(), seats: r.seats, totalPaise: r.total_paise, status: r.status,
+  }));
+}
